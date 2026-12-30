@@ -1,0 +1,7 @@
+schema = 1
+
+[requirements]
+python_min = "3.11"
+disk_free_mb = 50
+tools = ["git"]
+files = ["README.md", "pyproject.toml"]

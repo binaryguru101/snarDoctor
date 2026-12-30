@@ -1,0 +1,10 @@
+schema = 1
+
+[requirements]
+python_min = "3.11"
+disk_free_mb = 100
+tools = ["git", "node", "npm"]
+env = ["APP_ENV"]
+files = ["README.md"]
+ports = [3000]
+services = []

@@ -1,0 +1,100 @@
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import socket
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from snardoctor.cli import main
+from snardoctor.config import Contract, load
+from snardoctor.checks import run
+from snardoctor.model import Result, Status
+from snardoctor.report import render
+
+
+class DoctorTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+
+    def contract(self, text):
+        path = self.root / "snardoctor.toml"
+        path.write_text(text, encoding="utf-8")
+        return load(path)
+
+    def test_valid_contract(self):
+        c = self.contract('schema=1\n[requirements]\ntools=["git","git"]\nports=[3000]\n')
+        self.assertEqual(c.tools, ("git",))
+        self.assertEqual(c.ports, (3000,))
+
+    def test_reject_invalid_inputs(self):
+        for value in ('tools=["sh"]', 'ports=[true]', 'ports=[65536]', 'files=["../secret"]', 'env=["PATH;echo"]', 'unknown=1'):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.contract("schema=1\n[requirements]\n" + value)
+
+    def test_missing_file(self):
+        result = run(self.root, Contract(files=("missing.txt",)))[-1]
+        self.assertEqual(result.status, Status.FAIL)
+
+    def test_existing_file(self):
+        (self.root / "README.md").touch()
+        result = run(self.root, Contract(files=("README.md",)))[-1]
+        self.assertEqual(result.status, Status.PASS)
+
+    def test_env_no_value(self):
+        with patch.dict(os.environ, {"TEST_SECRET": "private-value"}):
+            results = run(self.root, Contract(env=("TEST_SECRET",)))
+        for format_ in ("text", "json", "markdown", "html"):
+            self.assertNotIn("private-value", render(results, format_))
+        self.assertEqual(results[-1].status, Status.PASS)
+
+    def test_missing_tool(self):
+        with patch("shutil.which", return_value=None):
+            self.assertEqual(run(self.root, Contract(tools=("git",)))[-1].status, Status.FAIL)
+
+    def test_no_network_default(self):
+        with patch("socket.socket", side_effect=AssertionError("Unexpected socket")):
+            results = run(self.root, Contract(ports=(3000,), services=(5432,)))
+        self.assertEqual([r.status for r in results[-2:]], [Status.SKIP, Status.SKIP])
+
+    def test_local_service(self):
+        with socket.socket() as server:
+            server.bind(("127.0.0.1", 0))
+            server.listen()
+            port = server.getsockname()[1]
+            result = run(self.root, Contract(services=(port,)), True)[-1]
+            self.assertEqual(result.status, Status.PASS)
+
+    def test_html_escaped(self):
+        report = render([Result("x", "test", Status.FAIL, "<script>alert(1)</script>")], "html")
+        self.assertNotIn("<script>", report)
+        self.assertIn("&lt;script&gt;", report)
+
+    def test_json_contract(self):
+        output = render(run(self.root, Contract()), "json")
+        self.assertEqual(json.loads(output)["schema"], 1)
+
+    def test_cli_failure_exit_code(self):
+        self.contract('schema=1\n[requirements]\nfiles=["missing"]')
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = main(["doctor", "--project", str(self.root)])
+        self.assertEqual(code, 1)
+
+    def test_cli_invalid_config(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            code = main(["doctor", "--project", str(self.root), "--config", str(self.root / "absent")])
+        self.assertEqual(code, 2)
+
+    def test_cli_strict(self):
+        self.contract("schema=1\n[requirements]\nports=[3000]")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(main(["doctor", "--project", str(self.root)]), 0)
+            self.assertEqual(main(["doctor", "--project", str(self.root), "--strict"]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

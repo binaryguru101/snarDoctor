@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "snardoctor"
+version = "0.1.0"
+description = "Local-first developer environment and project onboarding checks"
+readme = "README.md"
+requires-python = ">=3.11"
+license = {text = "Apache-2.0"}
+dependencies = []
+classifiers = ["Development Status :: 3 - Alpha", "Environment :: Console", "Programming Language :: Python :: 3", "Operating System :: OS Independent"]
+
+[project.scripts]
+snar = "snardoctor.cli:main"
+snardoctor = "snardoctor.cli:main"
+
+[project.urls]
+Repository = "https://github.com/narsimhavenky05/snarDoctor"
+Issues = "https://github.com/narsimhavenky05/snarDoctor/issues"
+
+[tool.setuptools.packages.find]
+include = ["snardoctor*"]
